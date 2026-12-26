@@ -68,6 +68,7 @@ module.exports = {
   "tests/codex-config-install.test.cjs",
   "tests/codex-config.test.cjs",
   "tests/codex-inherit-smoke.test.cjs",
+  "tests/codex-scoped-roles.test.cjs",
   "tests/codex-windows-shim-node-resolution.test.cjs",
   "tests/command-arguments-block.test.cjs",
   "tests/command-routing-hub.test.cjs",
