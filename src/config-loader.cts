@@ -30,7 +30,7 @@ import configFileReadMod = require('./config-file-read.cjs');
 const { CONFIG_MAX_BYTES, readConfigFileBounded, printablePath } = configFileReadMod;
 // #4717: runtime-identity fill — env rung + per-install marker rung.
 import { readInstallRuntimeMarker } from './runtime-slash.cjs';
-import { resolveGsdHome } from './runtime-homes.cjs';
+import { getGlobalConfigDir, resolveGsdHome } from './runtime-homes.cjs';
 import { canonicalizeRuntimeName, resolveRuntimeNameFromCandidates } from './runtime-name-policy.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -1179,6 +1179,45 @@ function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown
   }
 }
 
+/** Only fill missing role fields. Project settings and other runtime defaults stay separate. */
+function fillCodexRoleDefaults(resolved: ConfigResolution): ConfigResolution {
+  if (resolved.degraded || (resolved.source !== 'builtin-defaults' && resolved.source !== 'global-defaults')) {
+    return resolved;
+  }
+  const codexHome = path.resolve(getGlobalConfigDir('codex'));
+  const storeHome = path.resolve(resolveGsdHome());
+  // An explicit GSD_HOME selects a separate store. Never cross that boundary.
+  if (process.env['GSD_HOME'] && storeHome !== codexHome) return resolved;
+
+  // Branch C skips the shared file. Keep explicit role conflicts visible there,
+  // just as in branch D, without importing global workflow or profile settings.
+  const homes = resolved.source === 'builtin-defaults' ? [storeHome, codexHome] : [codexHome];
+  const config = { ...resolved.config };
+  for (const home of new Set(homes)) {
+    const read = _readConfigFile(path.join(home, '.gsd', 'defaults.json'));
+    if (read.kind === 'fault') {
+      _warnUnusableConfig(read.fault);
+      return { ...resolved, degraded: true, reason: read.fault.reason };
+    }
+    if (read.kind !== 'ok') continue;
+    const models = read.data['model_overrides'];
+    if (isConfigSection(models)) {
+      const current = config['model_overrides'];
+      config['model_overrides'] = { ...models, ...(isConfigSection(current) ? current : {}) };
+    }
+    const effort = read.data['effort'];
+    if (isConfigSection(effort) && isConfigSection(effort['agent_overrides'])) {
+      const current = isConfigSection(config['effort']) ? config['effort'] : {};
+      const overrides = current['agent_overrides'];
+      config['effort'] = {
+        ...current,
+        agent_overrides: { ...effort['agent_overrides'], ...(isConfigSection(overrides) ? overrides : {}) },
+      };
+    }
+  }
+  return { ...resolved, config };
+}
+
 /**
  * #4717 — fill an empty `runtime` from the environment, then the per-install
  * marker. writeNonClaudeDefaults stamps `runtime` into the SHARED
@@ -1203,9 +1242,6 @@ function fillRuntimeIdentity(resolved: ConfigResolution): ConfigResolution {
   if (!canonicalRuntime) return resolved;
   // Rung 1 — empty runtime: materialize THIS install's identity (env, then
   // the per-install marker). An explicit runtime is never overridden.
-  if (!cfg['runtime']) {
-    return { ...resolved, config: { ...cfg, runtime: canonicalRuntime } };
-  }
   // Rung 2 (#4717 stamped-defaults leg): the global-defaults branch forwards
   // the SHARED ~/.gsd/defaults.json's runtime verbatim — whichever non-Claude
   // runtime installed FIRST stamped that machine-wide file, and every other
@@ -1214,10 +1250,10 @@ function fillRuntimeIdentity(resolved: ConfigResolution): ConfigResolution {
   // marker), the stamp — not the operator — is speaking: correct it. Project
   // and workstream configs are explicit operator intent and are never touched;
   // with no install identity of its own the stamped value stays (status quo).
-  if (resolved.source === 'global-defaults') {
-    return { ...resolved, config: { ...cfg, runtime: canonicalRuntime } };
-  }
-  return resolved;
+  const identified = !cfg['runtime'] || resolved.source === 'global-defaults'
+    ? { ...resolved, config: { ...cfg, runtime: canonicalRuntime } }
+    : resolved;
+  return canonicalRuntime === 'codex' ? fillCodexRoleDefaults(identified) : identified;
 }
 
 function loadConfigResolved(cwd: string, options: Record<string, unknown> = {}): ConfigResolution {
