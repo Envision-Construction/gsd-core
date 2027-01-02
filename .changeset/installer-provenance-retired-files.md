@@ -1,5 +1,5 @@
 ---
-"@opengsd/gsd-core": patch
+type: Fixed
+pr: 16
 ---
-
-Record installer build provenance without adopting edited destination bytes. Remove retired manifest entries, isolate Git source discovery from inherited repository selectors, and preserve native installer filesystem behavior.
+**Installer manifests now record build provenance without adopting edited destination bytes.** Retired manifest entries are removed, Git source discovery is isolated from inherited repository selectors, and native installer filesystem behavior is preserved. (#16)
