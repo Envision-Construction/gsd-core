@@ -28,7 +28,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { runNode } = require('./helpers/process-seam.cjs');
+const { runNode, runGit } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { INSTALL_TIMEOUT_MS, FIXTURE_HOOK_TIMEOUT_SECONDS } = require('./helpers/timeouts.cjs');
 
@@ -2891,11 +2891,7 @@ describe('#5161: install preserves non-GSD-owned gsd-* skill dirs and names them
     assert.strictEqual(Number(reported[1]), 1, 'the skill the update wrote is counted');
     const recorded = readManifestFiles(configDir);
     const newKey = 'skills/gsd-marker-only-5161/SKILL.md';
-    const priorSkills = Object.entries(manifest.files).filter(([key]) => key.startsWith('skills/'));
-    assert.match(recorded[newKey], /^[a-f0-9]{64}$/, 'writeManifest records the skill the update wrote');
-    assert.deepStrictEqual(Object.keys(recorded).filter((key) => key.startsWith('skills/')).sort(),
-      [...priorSkills.map(([key]) => key), newKey].sort(), 'unwritten prior entries remain recorded');
-    for (const [key, hash] of priorSkills) assert.strictEqual(recorded[key], hash, `unwritten hash retained: ${key}`);
+    assert.deepStrictEqual(Object.keys(recorded).filter((key) => key.startsWith('skills/')), [newKey]);
   });
 });
 
@@ -2905,17 +2901,19 @@ describe('D3-05 build identity', () => {
   const assert = require('node:assert/strict');
   const fs = require('node:fs');
   const path = require('node:path');
-  const os = require('node:os');
-  const { execFileSync } = require('node:child_process');
   const { cleanup } = require('./helpers.cjs');
   const { GIT_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
   function sourceFixture(t, tag) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-build-source-'));
+    const root = createTempDir('gsd-build-source-');
     t.after(() => cleanup(root));
     fs.mkdirSync(path.join(root, 'bin'));
-    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '1.20.1' }));
-    const git = (...args) => execFileSync('git', args, { cwd: root, timeout: GIT_TIMEOUT_MS, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '1.20.1', fixtureTag: tag || null }));
+    const git = (...args) => {
+      const result = runGit(args, { cwd: root, timeoutMs: GIT_TIMEOUT_MS });
+      throwIfFailed(result, 'build fixture Git');
+      return result.stdout.trim();
+    };
     git('init', '-q');
     git('add', 'package.json');
     git('-c', 'user.name=avireddy0', '-c', 'user.email=avireddy0@gmail.com', 'commit', '-qm', 'test: create build source fixture');
@@ -2951,14 +2949,31 @@ describe('D3-05 build identity', () => {
       assert.equal(measuredPackageVersion(root), build.version, 'emitted parity uses the producing build version');
       const installed = path.join(root, 'installed');
       fs.mkdirSync(installed);
-      execFileSync(process.execPath, ['-e', `require(${JSON.stringify(path.join(root, 'bin/install.js'))}).writeManifest(${JSON.stringify(installed)}, 'claude')`], {
-        env: { ...process.env, GSD_TEST_MODE: '1' }, timeout: INSTALL_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'],
+      const installedResult = runNode(['-e', `require(${JSON.stringify(path.join(root, 'bin/install.js'))}).writeManifest(${JSON.stringify(installed)}, 'claude')`], {
+        env: { ...process.env, GSD_TEST_MODE: '1' }, timeoutMs: INSTALL_TIMEOUT_MS,
       });
+      throwIfFailed(installedResult, 'packaged manifest');
       const manifest = JSON.parse(fs.readFileSync(path.join(installed, 'gsd-file-manifest.json'), 'utf8'));
       assert.deepEqual(manifest.source, build);
       assert.equal(manifest.version, build.version);
     });
   }
+
+  test('D3-05 source identity ignores inherited Git repository selectors', t => {
+    const { readBuildIdentity } = require('../bin/lib/install-build.cjs');
+    const target = sourceFixture(t, 'v1.20.1-envsn.4');
+    const foreign = sourceFixture(t, 'foreign-tag');
+    const old = process.env.GIT_DIR;
+    process.env.GIT_DIR = path.join(foreign.root, '.git');
+    try {
+      const build = readBuildIdentity(target.root);
+      assert.equal(build.commit, target.commit);
+      assert.equal(build.tag, 'v1.20.1-envsn.4');
+    } finally {
+      if (old === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = old;
+    }
+  });
 
   test('D3-05 package without Git or a build stamp cannot claim a source commit', t => {
     const { readBuildIdentity } = require('../bin/lib/install-build.cjs');
@@ -2984,7 +2999,6 @@ describe('D3-05 manifest provenance', () => {
   const { test } = require('node:test');
   const assert = require('node:assert/strict');
   const fs = require('node:fs');
-  const os = require('node:os');
   const path = require('node:path');
   const crypto = require('node:crypto');
   const { writeManifest, saveLocalPatches } = require('../bin/install.js');
@@ -2995,7 +3009,7 @@ describe('D3-05 manifest provenance', () => {
   const manifestName = 'gsd-file-manifest.json';
 
   function fixture(t) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-manifest-source-'));
+    const root = createTempDir('gsd-manifest-source-');
     t.after(() => cleanup(root));
     fs.mkdirSync(path.join(root, 'gsd-core'));
     return root;
@@ -3010,6 +3024,33 @@ describe('D3-05 manifest provenance', () => {
     assert.equal(manifest.files[rel], hash('build'));
     assert.deepEqual(saveLocalPatches(root), [rel]);
     assert.equal(fs.readFileSync(path.join(root, 'gsd-local-patches', rel), 'utf8'), 'hand edit');
+  });
+
+  test('D3-05 upgrade retires absent corpus entries and keeps installed surfaces usable', t => {
+    const { runMinimalInstall } = require('./helpers/install-shared.cjs');
+    const installed = runMinimalInstall({ runtime: 'claude', scope: 'global' });
+    t.after(() => cleanup(installed.root));
+    const config = installed.configDir;
+    const manifestPath = path.join(config, manifestName);
+    const previous = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const retired = 'gsd-core/agents/gsd-retired.md';
+    fs.writeFileSync(path.join(config, retired), 'old build');
+    fs.writeFileSync(manifestPath, JSON.stringify({ ...previous, files: { ...previous.files, [retired]: hash('old build') } }));
+    const { installSpawnEnv } = require('./helpers.cjs');
+    const upgraded = runNode([INSTALL_SCRIPT, '--claude', '--global', '--config-dir', config], {
+      env: installSpawnEnv({ HOME: installed.root, USERPROFILE: installed.root, GSD_HOME: path.join(installed.root, 'gsd-home') }),
+      timeoutMs: INSTALL_TIMEOUT_MS,
+    });
+    throwIfFailed(upgraded, 'retired corpus upgrade');
+    assert.equal(fs.existsSync(path.join(config, retired)), false);
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    assert.equal(manifest.files[retired], undefined);
+    const { resolveRuntimeArtifactLayout } = require('../gsd-core/bin/lib/runtime-artifact-layout.cjs');
+    const layout = resolveRuntimeArtifactLayout('claude', config, 'global');
+    for (const kind of layout.kinds.filter(k => ['agents', 'skills'].includes(k.kind))) {
+      const staged = kind.stage(RESOLVED_CORE);
+      assert.ok(staged);
+    }
   });
 
   test('D3-05 full regeneration never adopts an unrecorded file from disk', t => {
@@ -3050,8 +3091,7 @@ describe('D3-05 manifest provenance', () => {
 
   for (const [runtime, passes] of [['claude', 1], ['codex', 2], ['cursor', 2], ['windsurf', 2], ['cline', 2]]) {
     test(`D3-05 ${runtime} reinstall keeps build hashes through all ${passes} full regeneration passes`, t => {
-      const { spawnSync } = require('node:child_process');
-      const { installSpawnEnv } = require('./helpers.cjs');
+        const { installSpawnEnv } = require('./helpers.cjs');
       const root = fixture(t);
       const config = path.join(root, 'runtime');
       const script = `
@@ -3079,6 +3119,7 @@ describe('D3-05 manifest provenance', () => {
         const write = fs.writeFileSync;
         const snapshots = [];
         fs.writeFileSync = function(file, data, ...args) {
+          if (file === version) assert.equal(require(${JSON.stringify(path.resolve(__dirname, '../gsd-core/bin/lib/install-fs-adapter.cjs'))}).isRealInstallFs(), true);
           const result = write.call(fs, file, data, ...args);
           if (file === version) {
             write.call(fs, version, 'edit after build write');
@@ -3096,12 +3137,12 @@ describe('D3-05 manifest provenance', () => {
         assert.equal(fs.readFileSync(path.join(config, 'gsd-local-patches/gsd-core/VERSION'), 'utf8'), 'edit before reinstall');
         assert.ok(installer.saveLocalPatches(config).includes('gsd-core/VERSION'));
       `;
-      const result = spawnSync(process.execPath, ['-e', script], {
+      const result = runNode(['-e', script], {
         cwd: root,
         env: installSpawnEnv({ HOME: root, USERPROFILE: root, GSD_HOME: path.join(root, 'gsd-home'), GSD_TEST_MODE: '1' }),
-        encoding: 'utf8', timeout: INSTALL_TIMEOUT_MS * 3, maxBuffer: 8 * 1024 * 1024,
+        timeoutMs: INSTALL_TIMEOUT_MS * 3, maxBuffer: 8 * 1024 * 1024,
       });
-      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+      throwIfFailed(result, 'provenance reinstall');
     });
   }
 

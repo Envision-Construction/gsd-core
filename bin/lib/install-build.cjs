@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execGit } = require('../../gsd-core/bin/lib/shell-command-projection.cjs');
 
 const REPOSITORY = 'https://github.com/Envision-Construction/gsd-core';
 const STAMP = 'gsd-build.json';
@@ -21,9 +21,11 @@ function readBuildIdentity(root) {
     }
     return build;
   }
-  const git = (...args) => execFileSync('git', ['-C', root, ...args], {
-    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
+  const git = (...args) => {
+    const result = execGit(args, { cwd: root, timeout: 10000 });
+    if (result.exitCode !== 0) throw new Error(`Cannot identify GSD source: ${result.stderr || 'Git failed'}`);
+    return result.stdout.trim();
+  };
   const commit = git('rev-parse', '--verify', 'HEAD');
   const tags = git('tag', '--points-at', 'HEAD').split('\n').filter(Boolean).sort();
   const tag = tags.find(value => /-envsn\./.test(value)) || tags[0] || null;

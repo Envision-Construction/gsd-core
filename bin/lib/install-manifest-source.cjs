@@ -7,12 +7,11 @@ const hashBytes = bytes => crypto.createHash('sha256').update(bytes).digest('hex
 
 /**
  * Deep module with a small interface: a filesystem adapter and a write journal.
- * The installer and its existing install-fs seam share this adapter for one
+ * The installer and its existing install-fs seam share this write journal for one
  * synchronous run. No process-global fs methods are replaced. Hashes come from
  * write inputs or copy sources, never from reading the destination back.
  */
-function createManifestWriteSession(base) {
-  const writtenFiles = new Map();
+function createManifestWriteSession(base, writtenFiles = new Map()) {
   const record = (file, hash) => writtenFiles.set(path.resolve(file), hash);
   const adapter = {
     ...base,
@@ -46,7 +45,17 @@ function createManifestWriteSession(base) {
       return result;
     },
   };
-  return { fs: adapter, writtenFiles };
+  // Observe only write methods on the existing install adapter. Its identity
+  // remains intact, preserving descriptor-bound reads and native temp creation.
+  function withAdapter(target, fn) {
+    const original = { ...target };
+    const recording = createManifestWriteSession(original, writtenFiles).fs;
+    const methods = ['writeFileSync', 'copyFileSync', 'cpSync'];
+    for (const method of methods) target[method] = recording[method];
+    try { return fn(); }
+    finally { for (const method of methods) target[method] = original[method]; }
+  }
+  return { fs: adapter, writtenFiles, withAdapter };
 }
 
 module.exports = { createManifestWriteSession };

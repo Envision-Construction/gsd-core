@@ -10415,10 +10415,19 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
     }
   }
 
-  // An unwritten file retains its prior attestation, even if edited or absent.
+  // Retain prior hashes only for files still present at their actual runtime root.
+  const retainedFiles = Object.fromEntries(Object.entries(previousFiles).filter(([key]) => {
+    const rel = normalizeInstallRelativePath(key);
+    if (!rel) return false;
+    const file = rel.startsWith(codexSkillsManifestPrefix)
+      ? path.join(codexSkillsDir, rel.slice(codexSkillsManifestPrefix.length))
+      : rel.startsWith('agents/') ? path.join(agentsDir, rel.slice('agents/'.length))
+        : path.join(configDir, rel);
+    return fs.existsSync(file);
+  }));
   // Never turn discovery on the destination into authority over its bytes.
   manifest.files = {
-    ...previousFiles,
+    ...retainedFiles,
     ...Object.fromEntries(Object.entries(manifest.files).filter(([, hash]) => hash !== undefined)),
   };
   for (const artifact of USER_OWNED_ARTIFACTS) delete manifest.files[`gsd-core/${artifact}`];
@@ -11005,12 +11014,12 @@ function reportInstallerMigrationResult(result) {
 
 function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   const { createManifestWriteSession } = require('./lib/install-manifest-source.cjs');
-  const { withInstallFs } = require('../gsd-core/bin/lib/install-fs-adapter.cjs');
+  const { installFs } = require('../gsd-core/bin/lib/install-fs-adapter.cjs');
   const previousFs = fs;
   const session = createManifestWriteSession(previousFs);
   fs = session.fs;
   try {
-    return withInstallFs(session.fs, () => installWithManifestWrites(isGlobal, runtime, options, session.writtenFiles));
+    return session.withAdapter(installFs(), () => installWithManifestWrites(isGlobal, runtime, options, session.writtenFiles));
   } finally {
     fs = previousFs;
   }

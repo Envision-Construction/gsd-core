@@ -603,7 +603,7 @@ describe('writeManifest — scope + runtime recording (#2872 W1-W9)', () => {
       manifest.files['gsd-core/gsd-check-update.js'],
       sha256(trackedContent),
     );
-    assert.strictEqual(manifest.files['some/stale/path.md'], 'stalehash');
+    assert.strictEqual(manifest.files['some/stale/path.md'], undefined);
   });
 
   // W5 — options omitted entirely: scope defaults to 'global', never
