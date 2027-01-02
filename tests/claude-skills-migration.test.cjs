@@ -478,18 +478,19 @@ describe('writeManifest tracks skills/ for Claude', () => {
   });
 
   test('manifest includes skills/gsd-xxx/SKILL.md entries for Claude runtime', () => {
+    const session = require('../bin/install-manifest-source.cjs').createManifestWriteSession(fs);
     // Create skills directory structure (as install would)
     const skillsDir = path.join(tmpDir, 'skills');
     const skillDir = path.join(skillsDir, 'gsd-next');
     fs.mkdirSync(skillDir, { recursive: true });
-    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), 'skill content');
+    session.fs.writeFileSync(path.join(skillDir, 'SKILL.md'), 'skill content');
 
     // Create gsd-core directory (required by writeManifest)
     const gsdDir = path.join(tmpDir, 'gsd-core');
     fs.mkdirSync(gsdDir, { recursive: true });
-    fs.writeFileSync(path.join(gsdDir, 'test.md'), 'test');
+    session.fs.writeFileSync(path.join(gsdDir, 'test.md'), 'test');
 
-    writeManifest(tmpDir, 'claude');
+    writeManifest(tmpDir, 'claude', { writtenFiles: session.writtenFiles });
 
     const manifest = JSON.parse(
       fs.readFileSync(path.join(tmpDir, 'gsd-file-manifest.json'), 'utf8')

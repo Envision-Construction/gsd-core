@@ -575,13 +575,13 @@ describe('writeManifest — scope + runtime recording (#2872 W1-W9)', () => {
     assert.strictEqual(manifest.runtime, 'codex');
   });
 
-  // W4 — an install over a pre-existing v1 manifest rebuilds it whole, as v2,
-  // with `files` still reflecting what's actually on disk (not wiped).
+  // W4: upgrade the document schema while preserving unwritten entries.
   test('an install over a v1 manifest rewrites it as v2', () => {
     const gsdCoreDir = path.join(dir, 'gsd-core');
     fs.mkdirSync(gsdCoreDir, { recursive: true });
     const trackedContent = 'console.log("hook");\n';
-    fs.writeFileSync(path.join(gsdCoreDir, 'gsd-check-update.js'), trackedContent);
+    const session = require('../bin/install-manifest-source.cjs').createManifestWriteSession(fs);
+    session.fs.writeFileSync(path.join(gsdCoreDir, 'gsd-check-update.js'), trackedContent);
     fs.writeFileSync(
       path.join(dir, MANIFEST_NAME),
       JSON.stringify({
@@ -592,18 +592,18 @@ describe('writeManifest — scope + runtime recording (#2872 W1-W9)', () => {
       }),
     );
 
-    writeManifest(dir, 'claude', { mode: 'full', scope: 'global' });
+    writeManifest(dir, 'claude', { mode: 'full', scope: 'global', writtenFiles: session.writtenFiles });
 
     const manifest = readManifest(dir);
     assert.strictEqual(manifest.manifestVersion, 2);
     assert.strictEqual(manifest.runtime, 'claude');
     assert.strictEqual(manifest.scope, 'global');
-    // `files` reflects what's actually on disk now, not the stale v1 entry.
+    // New writes use their input bytes; unwritten entries retain their prior hash.
     assert.strictEqual(
       manifest.files['gsd-core/gsd-check-update.js'],
       sha256(trackedContent),
     );
-    assert.strictEqual(manifest.files['some/stale/path.md'], undefined);
+    assert.strictEqual(manifest.files['some/stale/path.md'], 'stalehash');
   });
 
   // W5 — options omitted entirely: scope defaults to 'global', never

@@ -1493,7 +1493,7 @@ describe('Codex install hook configuration (e2e)', () => {
 // These tests drive the real installer (bin/install.js) behaviorally into an
 // isolated temp config dir and assert the complete three-file set is delivered
 // for both profiles, the registry is byte-for-byte, the version stamps resolve
-// to the installed package version, and unrelated user files are preserved.
+// to the installed build version, and unrelated user files are preserved.
 //
 // #2586 reduced the set back to three: gsd-context-monitor.js read a Claude-only
 // statusline bridge file Codex never writes, so it was a guaranteed silent no-op
@@ -1525,7 +1525,7 @@ const {
   installerEnv,
 } = require('./helpers/install-shared.cjs');
 
-const PKG_VERSION = require('../package.json').version;
+const BUILD_VERSION = require('../bin/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..')).version;
 
 // #3145: class-norm timeouts, not per-suite values — see helpers/timeouts.cjs.
 const {
@@ -1642,14 +1642,14 @@ describe('#2695: Codex upgrades refresh all three hook files to the current vers
       // Version stamps resolved (acceptance #2/#3).
       const workerStamp = readHookVersionLine(path.join(hooksDir, 'gsd-check-update-worker.js'));
       assert.strictEqual(
-        workerStamp, PKG_VERSION,
-        `worker gsd-hook-version stamp must be the installed package version (${PKG_VERSION}), ` +
+        workerStamp, BUILD_VERSION,
+        `worker gsd-hook-version stamp must be the installed build version (${BUILD_VERSION}), ` +
           `got "${workerStamp}" for --profile=${profile}`,
       );
       const parentStamp = readHookVersionLine(path.join(hooksDir, 'gsd-check-update.js'));
       assert.strictEqual(
-        parentStamp, PKG_VERSION,
-        `parent gsd-check-update stamp must be the installed package version (${PKG_VERSION}), ` +
+        parentStamp, BUILD_VERSION,
+        `parent gsd-check-update stamp must be the installed build version (${BUILD_VERSION}), ` +
           `got "${parentStamp}" for --profile=${profile}`,
       );
     });
@@ -1675,7 +1675,7 @@ describe('#2695: managed-hooks-registry.cjs is copied byte-for-byte', () => {
 });
 
 describe('#2695: worker hook-version stamp is a literal install-time value', () => {
-  test('the stamp is the literal package version, never a placeholder or a runtime lookup', (t) => {
+  test('the stamp is the literal build version, never a placeholder or a runtime lookup', (t) => {
     const { configDir } = runCodexInstall({ profile: 'full' });
     t.after(() => cleanup(configDir));
 
@@ -1688,7 +1688,7 @@ describe('#2695: worker hook-version stamp is a literal install-time value', () 
     );
     // And the resolved value must be the literal version, present on the version-comment line.
     const stamp = readHookVersionLine(workerPath);
-    assert.strictEqual(stamp, PKG_VERSION, `worker stamp must equal package.json version, got "${stamp}"`);
+    assert.strictEqual(stamp, BUILD_VERSION, `worker stamp must equal the build version, got "${stamp}"`);
   });
 });
 
@@ -1727,7 +1727,7 @@ describe('#2695: re-running the installer is idempotent for the three-file set',
     }
     assert.strictEqual(
       readHookVersionLine(path.join(hooksDir, 'gsd-check-update-worker.js')),
-      PKG_VERSION,
+      BUILD_VERSION,
       'worker stamp must remain correct after a second install',
     );
   });

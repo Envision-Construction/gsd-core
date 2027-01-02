@@ -418,3 +418,6 @@ qa-report.json
 
 # Scratch PR body files (gh pr create --body-file); never committed
 .pr-body-*.md
+
+# Fork provenance is generated at pack time from the source commit.
+/bin/gsd-build.json

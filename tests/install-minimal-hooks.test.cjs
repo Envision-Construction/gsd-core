@@ -919,15 +919,21 @@ describe('install.js uninstall hooks registry (typed assertions)', () => {
 
 describe('writeManifest includes .sh hooks', () => {
   let tmpDir;
+  let session;
   beforeEach(() => {
     tmpDir = createTempDir('gsd-manifest-');
+    session = require('../bin/install-manifest-source.cjs').createManifestWriteSession(fs);
     const hooksDir = path.join(tmpDir, 'hooks');
-    simulateHookCopy(HOOKS_DIST, hooksDir);
+    fs.mkdirSync(hooksDir, { recursive: true });
+    for (const name of fs.readdirSync(HOOKS_DIST)) {
+      const source = path.join(HOOKS_DIST, name);
+      if (fs.statSync(source).isFile()) session.fs.copyFileSync(source, path.join(hooksDir, name));
+    }
   });
   afterEach(() => { cleanup(tmpDir); });
 
   test('manifest contains .sh hook entries', () => {
-    writeManifest(tmpDir, 'claude');
+    writeManifest(tmpDir, 'claude', { writtenFiles: session.writtenFiles });
     const manifest = JSON.parse(fs.readFileSync(path.join(tmpDir, 'gsd-file-manifest.json'), 'utf8'));
     for (const sh of EXPECTED_SH_HOOKS) {
       assert.ok(manifest.files['hooks/' + sh], `manifest should contain hash for ${sh}`);
@@ -935,7 +941,7 @@ describe('writeManifest includes .sh hooks', () => {
   });
 
   test('manifest contains .js hook entries', () => {
-    writeManifest(tmpDir, 'claude');
+    writeManifest(tmpDir, 'claude', { writtenFiles: session.writtenFiles });
     const manifest = JSON.parse(fs.readFileSync(path.join(tmpDir, 'gsd-file-manifest.json'), 'utf8'));
     for (const js of EXPECTED_ALL_HOOKS.filter(h => h.endsWith('.js'))) {
       assert.ok(manifest.files['hooks/' + js], `manifest should contain hash for ${js}`);

@@ -162,17 +162,18 @@ describe('#4738: writeManifest records staged skills for opencode', () => {
   });
 
   test('manifest includes skills/gsd-xxx/SKILL.md entries for opencode (mirrors the kilo sibling)', () => {
+    const session = require('../bin/install-manifest-source.cjs').createManifestWriteSession(fs);
     // Stage the structure an opencode install creates: converted skills under
     // skills/gsd-*/SKILL.md (convertClaudeCommandToOpencodeSkill) plus the
     // gsd-core directory writeManifest always records.
     const skillDir = path.join(tmpDir, 'skills', 'gsd-next');
     fs.mkdirSync(skillDir, { recursive: true });
-    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), 'skill content');
+    session.fs.writeFileSync(path.join(skillDir, 'SKILL.md'), 'skill content');
     const gsdDir = path.join(tmpDir, 'gsd-core');
     fs.mkdirSync(gsdDir, { recursive: true });
-    fs.writeFileSync(path.join(gsdDir, 'test.md'), 'test');
+    session.fs.writeFileSync(path.join(gsdDir, 'test.md'), 'test');
 
-    writeManifest(tmpDir, 'opencode');
+    writeManifest(tmpDir, 'opencode', { writtenFiles: session.writtenFiles });
 
     const manifest = JSON.parse(
       fs.readFileSync(path.join(tmpDir, 'gsd-file-manifest.json'), 'utf8'),
