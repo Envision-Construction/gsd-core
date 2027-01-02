@@ -162,7 +162,7 @@ describe('#4738: writeManifest records staged skills for opencode', () => {
   });
 
   test('manifest includes skills/gsd-xxx/SKILL.md entries for opencode (mirrors the kilo sibling)', () => {
-    const session = require('../bin/install-manifest-source.cjs').createManifestWriteSession(fs);
+    const session = require('../bin/lib/install-manifest-source.cjs').createManifestWriteSession(fs);
     // Stage the structure an opencode install creates: converted skills under
     // skills/gsd-*/SKILL.md (convertClaudeCommandToOpencodeSkill) plus the
     // gsd-core directory writeManifest always records.

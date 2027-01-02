@@ -569,7 +569,7 @@ const claudeToCopilotTools = {
 };
 
 // Stamp every installed version surface with the fork's build identity.
-const buildIdentity = require('./install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..'));
+const buildIdentity = require('./lib/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..'));
 const pkg = { ...require('../package.json'), version: buildIdentity.version };
 
 // #2517 — runtime-aware tier resolution shared with core.cjs.
@@ -11004,7 +11004,7 @@ function reportInstallerMigrationResult(result) {
 }
 
 function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
-  const { createManifestWriteSession } = require('./install-manifest-source.cjs');
+  const { createManifestWriteSession } = require('./lib/install-manifest-source.cjs');
   const { withInstallFs } = require('../gsd-core/bin/lib/install-fs-adapter.cjs');
   const previousFs = fs;
   const session = createManifestWriteSession(previousFs);

@@ -18,7 +18,7 @@ const crypto = require('node:crypto');
 const { runNode } = require('./helpers/process-seam.cjs');
 
 const installModule = require('../bin/install.js');
-const buildIdentity = require('../bin/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..'));
+const buildIdentity = require('../bin/lib/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..'));
 const { install } = installModule;
 const { createTempDir, cleanup } = require('./helpers.cjs');
 

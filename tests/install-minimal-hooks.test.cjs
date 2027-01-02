@@ -922,7 +922,7 @@ describe('writeManifest includes .sh hooks', () => {
   let session;
   beforeEach(() => {
     tmpDir = createTempDir('gsd-manifest-');
-    session = require('../bin/install-manifest-source.cjs').createManifestWriteSession(fs);
+    session = require('../bin/lib/install-manifest-source.cjs').createManifestWriteSession(fs);
     const hooksDir = path.join(tmpDir, 'hooks');
     fs.mkdirSync(hooksDir, { recursive: true });
     for (const name of fs.readdirSync(HOOKS_DIST)) {

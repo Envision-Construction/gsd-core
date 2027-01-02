@@ -734,6 +734,10 @@ function measuredPackageVersion(repoRoot) {
     );
   }
 
+  // Fork builds stamp their source identity; older upstream trees use package.json.
+  const buildModule = path.join(repoRoot, 'bin', 'lib', 'install-build.cjs');
+  if (fs.existsSync(buildModule)) return require(buildModule).readBuildIdentity(repoRoot).version;
+
   const pkgPath = path.join(repoRoot, 'package.json');
   let raw;
   try {

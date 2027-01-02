@@ -134,7 +134,7 @@ const SKILL_RUNTIMES = [
 // (the generator's copy was missing the realpath normalization below) and
 // shipped broken fixtures three times (#2086, #2095, #2100).
 
-// This checkout's own package version — the DEFAULT normalized in hash computation so
+// This checkout's own installed build version: the default normalized in hash computation so
 // the golden is stable across version bumps (the rc step runs `npm version X.Y.Z-rc.N`
 // before tests, which rebakes the version into hook files and gsd-core/VERSION).
 //
@@ -144,7 +144,7 @@ const SKILL_RUNTIMES = [
 // version that must be normalized is always the version of the tree that PRODUCED
 // the emitted bytes, not the version of whichever checkout happens to be running this
 // test file — see the pkgVersion JSDoc on buildParityManifest below.
-const PKG_VERSION = require('../../package.json').version;
+const PKG_VERSION = require('../../bin/lib/install-build.cjs').readBuildIdentity(path.join(__dirname, '..', '..')).version;
 
 // Volatile metadata files always excluded from the parity manifest.
 // .gsd-source (#1477, claude-global only) records the install-time absolute path

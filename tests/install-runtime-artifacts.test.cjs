@@ -7493,7 +7493,7 @@ describe('Gap 1: readHostVersion resolves the real host version in an installed 
       assert.ok(fs.existsSync(vfile), 'installer must write gsd-core/VERSION');
       assert.strictEqual(
         fs.readFileSync(vfile, 'utf8').trim(),
-        require('../package.json').version,
+        require('../bin/lib/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..')).version,
         'gsd-core/VERSION must carry the real host version readHostVersion() reads',
       );
     } finally {

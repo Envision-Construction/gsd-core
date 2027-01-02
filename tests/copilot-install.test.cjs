@@ -1275,7 +1275,7 @@ describe('Copilot manifest and patches fixes', () => {
   });
 
   test('writeManifest hashes skills for Copilot runtime', () => {
-    const session = require('../bin/install-manifest-source.cjs').createManifestWriteSession(fs);
+    const session = require('../bin/lib/install-manifest-source.cjs').createManifestWriteSession(fs);
     // Create minimal gsd-core dir (required by writeManifest)
     const gsdDir = path.join(tmpDir, 'gsd-core', 'bin');
     fs.mkdirSync(gsdDir, { recursive: true });

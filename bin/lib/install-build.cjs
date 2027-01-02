@@ -42,8 +42,8 @@ function stampBuildIdentity(root) {
 }
 
 if (require.main === module) {
-  if (process.argv[2] !== '--stamp') throw new Error('Usage: node bin/install-build.cjs --stamp');
-  stampBuildIdentity(path.resolve(__dirname, '..'));
+  if (process.argv[2] !== '--stamp') throw new Error('Usage: node bin/lib/install-build.cjs --stamp');
+  stampBuildIdentity(path.resolve(__dirname, '..', '..'));
 }
 
 module.exports = { readBuildIdentity, stampBuildIdentity };

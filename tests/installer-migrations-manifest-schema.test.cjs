@@ -580,7 +580,7 @@ describe('writeManifest — scope + runtime recording (#2872 W1-W9)', () => {
     const gsdCoreDir = path.join(dir, 'gsd-core');
     fs.mkdirSync(gsdCoreDir, { recursive: true });
     const trackedContent = 'console.log("hook");\n';
-    const session = require('../bin/install-manifest-source.cjs').createManifestWriteSession(fs);
+    const session = require('../bin/lib/install-manifest-source.cjs').createManifestWriteSession(fs);
     session.fs.writeFileSync(path.join(gsdCoreDir, 'gsd-check-update.js'), trackedContent);
     fs.writeFileSync(
       path.join(dir, MANIFEST_NAME),

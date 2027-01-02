@@ -48,7 +48,7 @@ const {
 const { parseFrontmatter, cleanup } = require('./helpers.cjs');
 const { nestedSkillPath } = require('./helpers/nested-layout.cjs');
 const pkg = require('../package.json');
-const buildIdentity = require('../bin/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..'));
+const buildIdentity = require('../bin/lib/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..'));
 
 const {
   loadSkillsManifest,

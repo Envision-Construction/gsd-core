@@ -1525,7 +1525,7 @@ const {
   installerEnv,
 } = require('./helpers/install-shared.cjs');
 
-const BUILD_VERSION = require('../bin/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..')).version;
+const BUILD_VERSION = require('../bin/lib/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..')).version;
 
 // #3145: class-norm timeouts, not per-suite values — see helpers/timeouts.cjs.
 const {

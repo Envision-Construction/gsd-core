@@ -478,7 +478,7 @@ describe('writeManifest tracks skills/ for Claude', () => {
   });
 
   test('manifest includes skills/gsd-xxx/SKILL.md entries for Claude runtime', () => {
-    const session = require('../bin/install-manifest-source.cjs').createManifestWriteSession(fs);
+    const session = require('../bin/lib/install-manifest-source.cjs').createManifestWriteSession(fs);
     // Create skills directory structure (as install would)
     const skillsDir = path.join(tmpDir, 'skills');
     const skillDir = path.join(skillsDir, 'gsd-next');

@@ -2456,15 +2456,15 @@ describe('#5161: install preserves non-GSD-owned gsd-* skill dirs and names them
     assert.ok(!(r2.stdout + r2.stderr).includes(`Preserved ${devPrefs}`),
       'gsd-dev-preferences is never named as a dir GSD does not own');
 
-    // "Installed N skills" counts it, as it did before #5161 and as writeManifest records it.
+    // "Installed N skills" counts the preserved user skill without attesting its bytes.
     const countOf = (r) => {
       const m = (r.stdout + r.stderr).match(/Installed (\d+) skills to skills\//);
       assert.ok(m, `the install reports a skill count: ${r.stdout}`);
       return Number(m[1]);
     };
     assert.strictEqual(countOf(r2), countOf(r1) + 1, 'the reported count includes the restored gsd-dev-preferences');
-    assert.ok(Object.keys(readManifestFiles(configDir)).some((k) => k.startsWith('skills/gsd-dev-preferences/')),
-      'writeManifest records gsd-dev-preferences once it exists');
+    assert.ok(!Object.keys(readManifestFiles(configDir)).some((k) => k.startsWith('skills/gsd-dev-preferences/')),
+      'writeManifest never adopts user bytes that this run did not write');
   });
 
   test('global: a gsd-dev-preferences whose SKILL.md is a symlink, beside a read-only file, survives updates untouched once the manifest records it', (t) => {
@@ -2488,7 +2488,13 @@ describe('#5161: install preserves non-GSD-owned gsd-* skill dirs and names them
     fs.chmodSync(path.join(devPrefs, 'notes.md'), 0o444);
     t.after(() => { try { fs.chmodSync(path.join(devPrefs, 'notes.md'), 0o644); } catch { /* already gone */ } });
 
-    install();   // records the dir in the manifest
+    // Model a legacy manifest that already recorded this user-owned skill.
+    const manifestPath = path.join(configDir, 'gsd-file-manifest.json');
+    const previous = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const skillKey = 'skills/gsd-dev-preferences/SKILL.md';
+    const recordedHash = crypto.createHash('sha256').update(fs.readFileSync(shared)).digest('hex');
+    fs.writeFileSync(manifestPath, JSON.stringify({ ...previous, files: { ...previous.files, [skillKey]: recordedHash } }));
+    install();
     assert.ok(Object.keys(readManifestFiles(configDir)).some((k) => k.startsWith('skills/gsd-dev-preferences/')),
       'precondition: the manifest now records gsd-dev-preferences, so the manifest leg owns it');
     install();   // the update that used to prune it and restore everything but the link
@@ -2497,6 +2503,7 @@ describe('#5161: install preserves non-GSD-owned gsd-* skill dirs and names them
     assert.strictEqual(fs.readlinkSync(path.join(devPrefs, 'SKILL.md')), shared);
     assert.strictEqual(fs.readFileSync(path.join(devPrefs, 'notes.md'), 'utf8'), 'NOTES\n',
       'the read-only file is untouched (the update exited 0 above)');
+    assert.strictEqual(readManifestFiles(configDir)[skillKey], recordedHash, 'the unwritten entry keeps its previous hash');
   });
 
   test('gsd-dev-preferences that an old manifest records survives the Hermes flat-root and Claude local stale-skills cleanups', (t) => {
@@ -2882,9 +2889,228 @@ describe('#5161: install preserves non-GSD-owned gsd-* skill dirs and names them
     const reported = (r2.stdout + r2.stderr).match(/Installed (\d+) Kimi skills to skills\//);
     assert.ok(reported, 'the update reports a skill count');
     assert.strictEqual(Number(reported[1]), 1, 'the skill the update wrote is counted');
-    const recorded = Object.keys(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).files)
-      .filter((k) => k.startsWith('skills/'));
-    assert.deepStrictEqual(recorded, ['skills/gsd-marker-only-5161/SKILL.md'],
-      'writeManifest records the skill the update wrote');
+    const recorded = readManifestFiles(configDir);
+    const newKey = 'skills/gsd-marker-only-5161/SKILL.md';
+    const priorSkills = Object.entries(manifest.files).filter(([key]) => key.startsWith('skills/'));
+    assert.match(recorded[newKey], /^[a-f0-9]{64}$/, 'writeManifest records the skill the update wrote');
+    assert.deepStrictEqual(Object.keys(recorded).filter((key) => key.startsWith('skills/')).sort(),
+      [...priorSkills.map(([key]) => key), newKey].sort(), 'unwritten prior entries remain recorded');
+    for (const [key, hash] of priorSkills) assert.strictEqual(recorded[key], hash, `unwritten hash retained: ${key}`);
   });
+});
+
+
+describe('D3-05 build identity', () => {
+  const { test } = require('node:test');
+  const assert = require('node:assert/strict');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const os = require('node:os');
+  const { execFileSync } = require('node:child_process');
+  const { cleanup } = require('./helpers.cjs');
+  const { GIT_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+
+  function sourceFixture(t, tag) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-build-source-'));
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'bin'));
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '1.20.1' }));
+    const git = (...args) => execFileSync('git', args, { cwd: root, timeout: GIT_TIMEOUT_MS, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    git('init', '-q');
+    git('add', 'package.json');
+    git('-c', 'user.name=avireddy0', '-c', 'user.email=avireddy0@gmail.com', 'commit', '-qm', 'test: create build source fixture');
+    if (tag) git('tag', tag);
+    return { root, commit: git('rev-parse', 'HEAD') };
+  }
+
+  for (const tag of [null, 'v1.20.1-envsn.4', 'v1.20.1']) {
+    test(`D3-05 ${tag || 'untagged'} build records source and an honest version`, t => {
+      const { readBuildIdentity, stampBuildIdentity } = require('../bin/lib/install-build.cjs');
+      const { root, commit } = sourceFixture(t, tag);
+      const build = readBuildIdentity(root);
+      assert.equal(build.repository, 'https://github.com/Envision-Construction/gsd-core');
+      assert.equal(build.commit, commit);
+      assert.equal(build.tag, tag);
+      assert.equal(build.development, tag === null);
+      assert.ok(build.buildId.includes(commit));
+      assert.match(build.version, /-envsn\./);
+      if (tag === null) assert.match(build.version, /-envsn\.dev\./);
+      if (tag === 'v1.20.1-envsn.4') assert.equal(build.version, '1.20.1-envsn.4');
+      stampBuildIdentity(root);
+      cleanup(path.join(root, '.git'));
+      assert.deepEqual(readBuildIdentity(root), build, 'packaged builds retain provenance without Git');
+      const source = path.resolve(__dirname, '..');
+      for (const dir of ['gsd-core', 'scripts', 'hooks', 'capabilities', 'commands', 'agents']) {
+        fs.symlinkSync(path.join(source, dir), path.join(root, dir), 'dir');
+      }
+      fs.mkdirSync(path.join(root, 'bin', 'lib'));
+      for (const file of ['install.js', 'lib/install-build.cjs', 'lib/install-manifest-source.cjs']) {
+        fs.copyFileSync(path.join(source, 'bin', file), path.join(root, 'bin', file));
+      }
+      const { measuredPackageVersion } = require('./helpers/emitted-runtime.cjs');
+      assert.equal(measuredPackageVersion(root), build.version, 'emitted parity uses the producing build version');
+      const installed = path.join(root, 'installed');
+      fs.mkdirSync(installed);
+      execFileSync(process.execPath, ['-e', `require(${JSON.stringify(path.join(root, 'bin/install.js'))}).writeManifest(${JSON.stringify(installed)}, 'claude')`], {
+        env: { ...process.env, GSD_TEST_MODE: '1' }, timeout: INSTALL_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      const manifest = JSON.parse(fs.readFileSync(path.join(installed, 'gsd-file-manifest.json'), 'utf8'));
+      assert.deepEqual(manifest.source, build);
+      assert.equal(manifest.version, build.version);
+    });
+  }
+
+  test('D3-05 package without Git or a build stamp cannot claim a source commit', t => {
+    const { readBuildIdentity } = require('../bin/lib/install-build.cjs');
+    const { root } = sourceFixture(t);
+    cleanup(path.join(root, '.git'));
+    assert.throws(() => readBuildIdentity(root), /build stamp/);
+  });
+
+  test('D3-05 emitted parity defaults to this checkout build version', () => {
+    const { readBuildIdentity } = require('../bin/lib/install-build.cjs');
+    const { PKG_VERSION } = require('./helpers/install-shared.cjs');
+    const { measuredPackageVersion } = require('./helpers/emitted-runtime.cjs');
+    const root = path.resolve(__dirname, '..');
+    const version = readBuildIdentity(root).version;
+    assert.equal(PKG_VERSION, version);
+    assert.equal(measuredPackageVersion(), version);
+    assert.equal(measuredPackageVersion(root), version);
+  });
+});
+
+
+describe('D3-05 manifest provenance', () => {
+  const { test } = require('node:test');
+  const assert = require('node:assert/strict');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const crypto = require('node:crypto');
+  const { writeManifest, saveLocalPatches } = require('../bin/install.js');
+  const { cleanup } = require('./helpers.cjs');
+  const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+
+  const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+  const manifestName = 'gsd-file-manifest.json';
+
+  function fixture(t) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-manifest-source-'));
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'gsd-core'));
+    return root;
+  }
+
+  test('D3-05 full regeneration preserves an unwritten entry and detects its edit', t => {
+    const root = fixture(t);
+    const rel = 'gsd-core/retained.md';
+    fs.writeFileSync(path.join(root, rel), 'hand edit');
+    fs.writeFileSync(path.join(root, manifestName), JSON.stringify({ files: { [rel]: hash('build') } }));
+    const manifest = writeManifest(root, 'claude');
+    assert.equal(manifest.files[rel], hash('build'));
+    assert.deepEqual(saveLocalPatches(root), [rel]);
+    assert.equal(fs.readFileSync(path.join(root, 'gsd-local-patches', rel), 'utf8'), 'hand edit');
+  });
+
+  test('D3-05 full regeneration never adopts an unrecorded file from disk', t => {
+    const root = fixture(t);
+    fs.writeFileSync(path.join(root, 'gsd-core/unowned.md'), 'local only');
+    assert.equal(writeManifest(root, 'claude').files['gsd-core/unowned.md'], undefined);
+  });
+
+  test('D3-05 regeneration attests write inputs even after the destination changes', t => {
+    const { createManifestWriteSession } = require('../bin/lib/install-manifest-source.cjs');
+    const root = fixture(t);
+    const session = createManifestWriteSession(fs);
+    const dest = path.join(root, 'gsd-core/written.md');
+    session.fs.writeFileSync(dest, 'build bytes');
+    fs.writeFileSync(dest, 'later edit');
+    const manifest = writeManifest(root, 'claude', { writtenFiles: session.writtenFiles });
+    assert.equal(manifest.files['gsd-core/written.md'], hash('build bytes'));
+    assert.deepEqual(saveLocalPatches(root), ['gsd-core/written.md']);
+  });
+
+  test('D3-05 copy operations record source bytes and failed writes record nothing', t => {
+    const { createManifestWriteSession } = require('../bin/lib/install-manifest-source.cjs');
+    const root = fixture(t);
+    const session = createManifestWriteSession(fs);
+    const source = path.join(root, 'source');
+    fs.mkdirSync(source);
+    fs.writeFileSync(path.join(source, 'built.txt'), 'copied build');
+    session.fs.copyFileSync(path.join(source, 'built.txt'), path.join(root, 'gsd-core/one.txt'));
+    session.fs.cpSync(source, path.join(root, 'gsd-core/tree'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'gsd-core/one.txt'), 'edited');
+    fs.writeFileSync(path.join(root, 'gsd-core/tree/built.txt'), 'edited');
+    assert.throws(() => session.fs.writeFileSync(path.join(root, 'missing/fail'), 'never written'));
+    assert.equal(session.writtenFiles.has(path.join(root, 'missing/fail')), false);
+    const manifest = writeManifest(root, 'claude', { writtenFiles: session.writtenFiles });
+    assert.equal(manifest.files['gsd-core/one.txt'], hash('copied build'));
+    assert.equal(manifest.files['gsd-core/tree/built.txt'], hash('copied build'));
+  });
+
+  for (const [runtime, passes] of [['claude', 1], ['codex', 2], ['cursor', 2], ['windsurf', 2], ['cline', 2]]) {
+    test(`D3-05 ${runtime} reinstall keeps build hashes through all ${passes} full regeneration passes`, t => {
+      const { spawnSync } = require('node:child_process');
+      const { installSpawnEnv } = require('./helpers.cjs');
+      const root = fixture(t);
+      const config = path.join(root, 'runtime');
+      const script = `
+        const fs = require('node:fs');
+        const path = require('node:path');
+        const assert = require('node:assert/strict');
+        const crypto = require('node:crypto');
+        const config = ${JSON.stringify(config)};
+        const version = path.join(config, 'gsd-core/VERSION');
+        const retained = path.join(config, 'gsd-core/retained.md');
+        const manifestPath = path.join(config, ${JSON.stringify(manifestName)});
+        process.argv = [process.execPath, ${JSON.stringify(path.resolve(__dirname, '../bin/install.js'))}, '--${runtime}', '--global', '--config-dir', config];
+        const installer = require(${JSON.stringify(path.resolve(__dirname, '../bin/install.js'))});
+        installer.install(true, '${runtime}');
+        const initial = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        const buildHash = crypto.createHash('sha256').update(fs.readFileSync(version)).digest('hex');
+        assert.equal(initial.files['gsd-core/VERSION'], buildHash);
+        assert.equal(fs.readFileSync(version, 'utf8'), initial.version);
+        assert.match(initial.version, /-envsn\\./);
+        assert.equal(initial.source.repository, 'https://github.com/Envision-Construction/gsd-core');
+        assert.match(initial.source.commit, /^[a-f0-9]{40}$/);
+        initial.files['gsd-core/retained.md'] = '${hash('retained build')}';
+        fs.writeFileSync(manifestPath, JSON.stringify(initial));
+        fs.writeFileSync(version, 'edit before reinstall');
+        const write = fs.writeFileSync;
+        const snapshots = [];
+        fs.writeFileSync = function(file, data, ...args) {
+          const result = write.call(fs, file, data, ...args);
+          if (file === version) {
+            write.call(fs, version, 'edit after build write');
+            write.call(fs, retained, 'retained edit');
+          }
+          if (file === manifestPath) snapshots.push(JSON.parse(data));
+          return result;
+        };
+        try { installer.install(true, '${runtime}'); } finally { fs.writeFileSync = write; }
+        assert.equal(snapshots.length, ${passes});
+        for (const snapshot of snapshots) {
+          assert.equal(snapshot.files['gsd-core/VERSION'], buildHash);
+          assert.equal(snapshot.files['gsd-core/retained.md'], '${hash('retained build')}');
+        }
+        assert.equal(fs.readFileSync(path.join(config, 'gsd-local-patches/gsd-core/VERSION'), 'utf8'), 'edit before reinstall');
+        assert.ok(installer.saveLocalPatches(config).includes('gsd-core/VERSION'));
+      `;
+      const result = spawnSync(process.execPath, ['-e', script], {
+        cwd: root,
+        env: installSpawnEnv({ HOME: root, USERPROFILE: root, GSD_HOME: path.join(root, 'gsd-home'), GSD_TEST_MODE: '1' }),
+        encoding: 'utf8', timeout: INSTALL_TIMEOUT_MS * 3, maxBuffer: 8 * 1024 * 1024,
+      });
+      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    });
+  }
+
+  for (const previous of [null, [], { files: [] }, { files: 'invalid' }]) {
+    test(`D3-05 malformed prior manifest cannot authorize disk bytes: ${JSON.stringify(previous)}`, t => {
+      const root = fixture(t);
+      fs.writeFileSync(path.join(root, manifestName), JSON.stringify(previous));
+      fs.writeFileSync(path.join(root, 'gsd-core/unrecorded.md'), 'local only');
+      assert.deepEqual(writeManifest(root, 'claude').files, {});
+    });
+  }
 });
