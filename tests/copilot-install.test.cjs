@@ -1275,18 +1275,19 @@ describe('Copilot manifest and patches fixes', () => {
   });
 
   test('writeManifest hashes skills for Copilot runtime', () => {
+    const session = require('../bin/lib/install-manifest-source.cjs').createManifestWriteSession(fs);
     // Create minimal gsd-core dir (required by writeManifest)
     const gsdDir = path.join(tmpDir, 'gsd-core', 'bin');
     fs.mkdirSync(gsdDir, { recursive: true });
-    fs.writeFileSync(path.join(gsdDir, 'verify.cjs'), '// verify stub');
+    session.fs.writeFileSync(path.join(gsdDir, 'verify.cjs'), '// verify stub');
 
     // Create Copilot skills directory. #5161: writeManifest records only skill dirs
     // GSD owns, so use a first-party skill name rather than an arbitrary gsd-* one.
     const skillDir = path.join(tmpDir, 'skills', 'gsd-help');
     fs.mkdirSync(skillDir, { recursive: true });
-    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '# Test Skill\n\nA test skill.');
+    session.fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '# Test Skill\n\nA test skill.');
 
-    writeManifest(tmpDir, 'copilot');
+    writeManifest(tmpDir, 'copilot', { writtenFiles: session.writtenFiles });
 
     // Check manifest file was written
     const manifestPath = path.join(tmpDir, 'gsd-file-manifest.json');

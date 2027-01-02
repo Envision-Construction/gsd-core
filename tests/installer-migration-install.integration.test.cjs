@@ -18,7 +18,7 @@ const crypto = require('node:crypto');
 const { runNode } = require('./helpers/process-seam.cjs');
 
 const installModule = require('../bin/install.js');
-const pkg = require('../package.json');
+const buildIdentity = require('../bin/lib/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..'));
 const { install } = installModule;
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
@@ -248,8 +248,8 @@ function assertFreshInstallContract(runtime, targetDir) {
   if (contract.workflowPayload !== false) {
     assert.equal(
       fs.readFileSync(path.join(targetDir, 'gsd-core', 'VERSION'), 'utf8'),
-      pkg.version,
-      `${runtime} should install the package VERSION`
+      buildIdentity.version,
+      `${runtime} should install the stamped build VERSION`
     );
     assert.ok(
       fs.existsSync(path.join(targetDir, 'gsd-core', 'bin', 'gsd-tools.cjs')),
@@ -261,7 +261,7 @@ function assertFreshInstallContract(runtime, targetDir) {
     );
 
     const manifest = JSON.parse(fs.readFileSync(path.join(targetDir, 'gsd-file-manifest.json'), 'utf8'));
-    assert.equal(manifest.version, pkg.version, `${runtime} manifest should record the package version`);
+    assert.equal(manifest.version, buildIdentity.version, `${runtime} manifest should record the stamped build version`);
     assert.equal(manifest.mode, 'full', `${runtime} manifest should record a full install`);
     assert.ok(
       manifest.files['gsd-core/VERSION'],

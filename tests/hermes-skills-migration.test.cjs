@@ -48,6 +48,7 @@ const {
 const { parseFrontmatter, cleanup } = require('./helpers.cjs');
 const { nestedSkillPath } = require('./helpers/nested-layout.cjs');
 const pkg = require('../package.json');
+const buildIdentity = require('../bin/lib/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..'));
 
 const {
   loadSkillsManifest,
@@ -377,7 +378,7 @@ describe('Hermes Agent: SKILL.md format validation', () => {
 
     assert.strictEqual(fm.name, 'gsd-review', 'name uses hyphen form');
     assert.ok(fm.description && fm.description.length > 0, 'description non-empty');
-    assert.strictEqual(fm.version, pkg.version, 'version matches package.json');
+    assert.strictEqual(fm.version, buildIdentity.version, 'version matches the stamped build');
     assert.strictEqual(fm.agent, 'gsd-code-reviewer', 'agent preserved');
     assert.strictEqual(fm['argument-hint'], '[PR number or branch]', 'argument-hint preserved and unquoted');
     assert.ok(/^allowed-tools:\s*\r?\n(?:\s+-\s+\S+\r?\n?)+/m.test(result),

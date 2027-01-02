@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-const fs = require('fs');
+let fs = require('fs');
 const path = require('path');
 const os = require('os');
 const readline = require('readline');
@@ -568,8 +568,9 @@ const claudeToCopilotTools = {
   SlashCommand: 'skill',
 };
 
-// Get version from package.json
-const pkg = require('../package.json');
+// Stamp every installed version surface with the fork's build identity.
+const buildIdentity = require('./lib/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..'));
+const pkg = { ...require('../package.json'), version: buildIdentity.version };
 
 // #2517 — runtime-aware tier resolution shared with core.cjs.
 // Hoisted to top with absolute __dirname-based paths so `gsd install codex` works
@@ -10102,22 +10103,12 @@ function fileHash(filePath) {
   return require('../gsd-core/bin/lib/install-manifest-record.cjs').fileHash(filePath);
 }
 
-/**
- * Recursively collect all files in dir with their hashes
- */
-function generateManifest(dir, baseDir) {
-  if (!baseDir) baseDir = dir;
+/** Collect this run's write hashes beneath a directory without reading it back. */
+function generateManifest(dir, writtenFiles = new Map()) {
   const manifest = {};
-  if (!fs.existsSync(dir)) return manifest;
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const fullPath = path.join(dir, entry.name);
-    const relPath = path.relative(baseDir, fullPath).replace(/\\/g, '/');
-    if (entry.isDirectory()) {
-      Object.assign(manifest, generateManifest(fullPath, baseDir));
-    } else {
-      manifest[relPath] = fileHash(fullPath);
-    }
+  for (const [file, hash] of writtenFiles) {
+    const rel = path.relative(path.resolve(dir), file).replace(/\\/g, '/');
+    if (rel && !rel.startsWith('../') && !path.isAbsolute(rel)) manifest[rel] = hash;
   }
   return manifest;
 }
@@ -10158,6 +10149,16 @@ function resolveInstallRelativePath(baseDir, relPath) {
  * Write file manifest after installation for future modification detection
  */
 function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
+  const writtenFiles = options.writtenFiles || new Map();
+  const writtenHash = file => writtenFiles.get(path.resolve(file));
+  let previousFiles = {};
+  try {
+    const previous = JSON.parse(fs.readFileSync(path.join(configDir, MANIFEST_NAME), 'utf8'));
+    const files = previous && previous.files;
+    if (files && typeof files === 'object' && !Array.isArray(files)) previousFiles = files;
+  } catch (error) {
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+  }
   // #2093: isKilo dropped — unused in this function.
   // #2094: isTrae dropped — was only used in the hooks-tracking conditional
   // above, now covered by hostBehaviors.skipSharedHooksInstall.
@@ -10208,6 +10209,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
     // constant, and this repo's "generative fix divergence" class is exactly
     // two such literals drifting apart.
     manifestVersion: MANIFEST_SCHEMA_VERSION,
+    source: buildIdentity,
     version: pkg.version,
     timestamp: new Date().toISOString(),
     mode: options.mode === 'minimal' ? 'minimal' : 'full',
@@ -10224,7 +10226,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
     files: {},
   };
 
-  const gsdHashes = generateManifest(gsdDir);
+  const gsdHashes = generateManifest(gsdDir, writtenFiles);
   for (const [rel, hash] of Object.entries(gsdHashes)) {
     // Skip user-owned artifacts (e.g. USER-PROFILE.md). They are staged
     // durably and restored across reinstalls (user-artifact-staging.cts,
@@ -10244,7 +10246,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
   if (hostBehaviorsFor(runtime).localInstallStyle === 'legacy-flat' && fs.existsSync(flatCommandsDir)) {
     for (const file of fs.readdirSync(flatCommandsDir)) {
       if (file.startsWith('gsd-') && file.endsWith('.md')) {
-        manifest.files['commands/' + file] = fileHash(path.join(flatCommandsDir, file));
+        manifest.files['commands/' + file] = writtenHash(path.join(flatCommandsDir, file));
       }
     }
   }
@@ -10256,7 +10258,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
     const flatCommandDirPrefix = hostBehaviorsFor(runtime).flatCommandDir || 'command';
     for (const file of fs.readdirSync(opencodeCommandDir)) {
       if (file.startsWith('gsd-') && file.endsWith('.md')) {
-        manifest.files[flatCommandDirPrefix + '/' + file] = fileHash(path.join(opencodeCommandDir, file));
+        manifest.files[flatCommandDirPrefix + '/' + file] = writtenHash(path.join(opencodeCommandDir, file));
       }
     }
   }
@@ -10274,7 +10276,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
     for (const skillName of listCodexSkillNames(codexSkillsDir, skillListPrefix)) {
       if (!ownsSkillDir(skillName) && !USER_OWNED_SKILL_DIRS.includes(skillName)) continue;
       const skillRoot = path.join(codexSkillsDir, skillName);
-      const skillHashes = generateManifest(skillRoot);
+      const skillHashes = generateManifest(skillRoot, writtenFiles);
       for (const [rel, hash] of Object.entries(skillHashes)) {
         manifest.files[`${codexSkillsManifestPrefix}${skillName}/${rel}`] = hash;
       }
@@ -10283,12 +10285,12 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
     if (hostBehaviorsFor(runtime).trackCategoryDescription) {
       const descPath = path.join(codexSkillsDir, 'DESCRIPTION.md');
       if (fs.existsSync(descPath)) {
-        manifest.files['skills/gsd/DESCRIPTION.md'] = fileHash(descPath);
+        manifest.files['skills/gsd/DESCRIPTION.md'] = writtenHash(descPath);
       }
     }
   }
   if (hostBehaviorsFor(runtime).agentManifestStyle === 'kimi-nested' && fs.existsSync(agentsDir)) {
-    const agentHashes = generateManifest(agentsDir);
+    const agentHashes = generateManifest(agentsDir, writtenFiles);
     for (const [rel, hash] of Object.entries(agentHashes)) {
       const isRootAgent = rel === 'gsd.yaml' || rel === 'gsd.md';
       const isSubagent = /^subagents\/gsd-[^/]+\.(yaml|md)$/.test(rel);
@@ -10299,7 +10301,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
   } else if (fs.existsSync(agentsDir)) {
     for (const file of fs.readdirSync(agentsDir)) {
       if (file.startsWith('gsd-') && (file.endsWith('.md') || file.endsWith('.toml'))) {
-        manifest.files['agents/' + file] = fileHash(path.join(agentsDir, file));
+        manifest.files['agents/' + file] = writtenHash(path.join(agentsDir, file));
       }
     }
   }
@@ -10312,7 +10314,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
     for (const rel of ['.clinerules/gsd.md', '.clinerules/hooks/PreToolUse']) {
       const dest = path.join(configDir, rel);
       if (fs.existsSync(dest)) {
-        manifest.files[rel] = fileHash(dest);
+        manifest.files[rel] = writtenHash(dest);
       }
     }
   }
@@ -10345,7 +10347,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
       for (const hook of INSTALLED_HOOK_FILES) {
         const hookPath = path.join(hooksDir, hook);
         if (fs.existsSync(hookPath)) {
-          manifest.files[sharedHooksDirName + '/' + hook] = fileHash(hookPath);
+          manifest.files[sharedHooksDirName + '/' + hook] = writtenHash(hookPath);
         }
       }
       // Track hooks/lib/ helpers so saveLocalPatches() can back up user edits
@@ -10355,7 +10357,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
         const hookLibNames = new Set(gsdHookLibFiles());
         for (const file of fs.readdirSync(hooksLibDir)) {
           if (hookLibNames.has(file)) {
-            manifest.files[sharedHooksDirName + '/lib/' + file] = fileHash(path.join(hooksLibDir, file));
+            manifest.files[sharedHooksDirName + '/lib/' + file] = writtenHash(path.join(hooksLibDir, file));
           }
         }
       }
@@ -10367,7 +10369,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
   if (fs.existsSync(changesetInstallDir)) {
     for (const file of fs.readdirSync(changesetInstallDir)) {
       if (file.endsWith('.cjs')) {
-        manifest.files['scripts/changeset/' + file] = fileHash(path.join(changesetInstallDir, file));
+        manifest.files['scripts/changeset/' + file] = writtenHash(path.join(changesetInstallDir, file));
       }
     }
   }
@@ -10375,7 +10377,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
   if (fs.existsSync(scriptsLibInstallDir)) {
     for (const file of fs.readdirSync(scriptsLibInstallDir)) {
       if (file.endsWith('.cjs')) {
-        manifest.files['scripts/lib/' + file] = fileHash(path.join(scriptsLibInstallDir, file));
+        manifest.files['scripts/lib/' + file] = writtenHash(path.join(scriptsLibInstallDir, file));
       }
     }
   }
@@ -10383,7 +10385,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
   // Track scripts/fix-slash-commands.cjs (top-level scripts/ file, not covered by changeset/lib loops)
   const fixSlashInstallPath = path.join(configDir, 'scripts', 'fix-slash-commands.cjs');
   if (fs.existsSync(fixSlashInstallPath)) {
-    manifest.files['scripts/fix-slash-commands.cjs'] = fileHash(fixSlashInstallPath);
+    manifest.files['scripts/fix-slash-commands.cjs'] = writtenHash(fixSlashInstallPath);
   }
 
   // Track the capability registry generator scripts (#1920) — top-level scripts/ files
@@ -10391,7 +10393,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
   for (const gen of ['gen-capability-registry.cjs', 'gen-loop-host-contract.cjs']) {
     const genInstallPath = path.join(configDir, 'scripts', gen);
     if (fs.existsSync(genInstallPath)) {
-      manifest.files['scripts/' + gen] = fileHash(genInstallPath);
+      manifest.files['scripts/' + gen] = writtenHash(genInstallPath);
     }
   }
 
@@ -10401,7 +10403,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
   if (_npM) {
     const pluginInstallPath = path.join(configDir, _npM.dir, _npM.file);
     if (fs.existsSync(pluginInstallPath)) {
-      manifest.files[`${_npM.dir}/${_npM.file}`] = fileHash(pluginInstallPath);
+      manifest.files[`${_npM.dir}/${_npM.file}`] = writtenHash(pluginInstallPath);
     }
   }
   // The OpenCode 2.x terminal-client plugin (statusline / update banner) is tracked beside it.
@@ -10409,10 +10411,26 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
   if (_cliM) {
     const cliInstallPath = path.join(configDir, _cliM.dir, _cliM.file);
     if (fs.existsSync(cliInstallPath)) {
-      manifest.files[`${_cliM.dir}/${_cliM.file}`] = fileHash(cliInstallPath);
+      manifest.files[`${_cliM.dir}/${_cliM.file}`] = writtenHash(cliInstallPath);
     }
   }
 
+  // Retain prior hashes only for files still present at their actual runtime root.
+  const retainedFiles = Object.fromEntries(Object.entries(previousFiles).filter(([key]) => {
+    const rel = normalizeInstallRelativePath(key);
+    if (!rel) return false;
+    const file = rel.startsWith(codexSkillsManifestPrefix)
+      ? path.join(codexSkillsDir, rel.slice(codexSkillsManifestPrefix.length))
+      : rel.startsWith('agents/') ? path.join(agentsDir, rel.slice('agents/'.length))
+        : path.join(configDir, rel);
+    return fs.existsSync(file);
+  }));
+  // Never turn discovery on the destination into authority over its bytes.
+  manifest.files = {
+    ...retainedFiles,
+    ...Object.fromEntries(Object.entries(manifest.files).filter(([, hash]) => hash !== undefined)),
+  };
+  for (const artifact of USER_OWNED_ARTIFACTS) delete manifest.files[`gsd-core/${artifact}`];
   fs.writeFileSync(path.join(configDir, MANIFEST_NAME), JSON.stringify(manifest, null, 2));
   return manifest;
 }
@@ -10995,6 +11013,19 @@ function reportInstallerMigrationResult(result) {
 }
 
 function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
+  const { createManifestWriteSession } = require('./lib/install-manifest-source.cjs');
+  const { installFs } = require('../gsd-core/bin/lib/install-fs-adapter.cjs');
+  const previousFs = fs;
+  const session = createManifestWriteSession(previousFs);
+  fs = session.fs;
+  try {
+    return session.withAdapter(installFs(), () => installWithManifestWrites(isGlobal, runtime, options, session.writtenFiles));
+  } finally {
+    fs = previousFs;
+  }
+}
+
+function installWithManifestWrites(isGlobal, runtime, options, writtenFiles) {
   // #2093: isKilo dropped — Kilo's agent/model-override handling below reads
   // hostBehaviorsFor(runtime).frontmatterDialect === 'kilo' instead of this flag.
   // #2095: isKimi dropped — kimi is now a hooks/ consumer like every other
@@ -12776,7 +12807,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   }
 
   // Write file manifest for future modification detection
-  writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId });
+  writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId, writtenFiles });
   console.log(`  ${green}✓${reset} Wrote file manifest (${MANIFEST_NAME})`);
 
   // Report any backed-up local patches
@@ -13166,7 +13197,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // Re-write the manifest now that .toml agent files exist on disk.
       // The initial writeManifest call (before Codex config generation) could
       // not include agents/gsd-*.toml because those files did not yet exist.
-      writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId });
+      writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId, writtenFiles });
     } else {
       console.log(`  ${dim}↳${reset} Skipping Codex agent config generation (${_resolvedProfile.name} profile stages no agents)`);
     }
@@ -13548,7 +13579,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // manifest-tracked (verified) — uninstall removes them explicitly via
     // removeCursorHooksJson + its script list, and reconcile is idempotent.
     // The re-run is retained for parity with the settings.json install path.
-    writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId });
+    writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId, writtenFiles });
     persistActiveProfileMarker();
     return { settingsPath: null, settings: null, statuslineCommand: null, updateBannerCommand: null, runtime, configDir: targetDir, configuredEntrypoints: cursorHookResult.configuredEntrypoints, rollbackInstallerMigrations };
   }
@@ -13675,7 +13706,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // explicitly via removeWindsurfHooksJson, and reconcileWindsurfHooksJson
       // is idempotent on repeated installs, so manifest tracking isn't needed
       // for correctness here.
-      writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId });
+      writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId, writtenFiles });
     }
 
     persistActiveProfileMarker();
@@ -13687,9 +13718,20 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // at .clinerules/gsd.md and a PreToolUse lifecycle hook at
     // .clinerules/hooks/PreToolUse. Global installs also get ~/.agents/AGENTS.md.
     const clineArtifacts = writeClineArtifacts(targetDir, isGlobal);
+    // This separate writer uses native fs. Its returned paths acknowledge the
+    // successful writes; derive their bytes from its exported build functions.
+    const clineBuildBytes = {
+      '.clinerules/gsd.md': hooksSurface.buildClineRulesBody(),
+      '.clinerules/hooks/PreToolUse': hooksSurface.buildClinePreToolUseHook(),
+    };
+    for (const rel of clineArtifacts.written) {
+      if (Object.hasOwn(clineBuildBytes, rel)) {
+        writtenFiles.set(path.resolve(targetDir, rel), crypto.createHash('sha256').update(clineBuildBytes[rel]).digest('hex'));
+      }
+    }
     // Re-run the manifest pass: these artifacts are written *after* the earlier
     // writeManifest() call, so a second pass is needed to hash-track them.
-    writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId });
+    writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId, writtenFiles });
     persistActiveProfileMarker();
     return { settingsPath: null, settings: null, statuslineCommand: null, updateBannerCommand: null, runtime, configDir: targetDir, configuredEntrypoints: clineArtifacts.configuredEntrypoints, rollbackInstallerMigrations };
   }

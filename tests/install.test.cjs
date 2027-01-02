@@ -40,6 +40,7 @@ const os = require('node:os');
 const { createTempDir, createTempProject, cleanup, parseFrontmatter } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const pkg = require('../package.json');
+const buildIdentity = require('../bin/lib/install-build.cjs').readBuildIdentity(path.resolve(__dirname, '..'));
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { PROBE_TIMEOUT_MS, QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -451,7 +452,7 @@ describe('install/uninstall — hermes (nested skills/gsd/<router>/skills/<stem>
     const descFm = parseFrontmatter(desc);
     assert.strictEqual(descFm.name, 'gsd');
     assert.ok(typeof descFm.description === 'string' && descFm.description.length > 0);
-    assert.strictEqual(descFm.version, pkg.version);
+    assert.strictEqual(descFm.version, buildIdentity.version);
 
     uninstall(false, 'hermes');
   });
